@@ -940,10 +940,12 @@ html[data-theme="obsidian"] .nav-btn:hover {
 }
 
 .page-view {
-  animation: pageReveal var(--dur-base) var(--ease-out);
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+.page-view.page-enter {
+  animation: pageReveal var(--dur-base) var(--ease-out);
 }
 
 @keyframes pageReveal {
@@ -2120,13 +2122,16 @@ html[data-theme="obsidian"] .year-dot {
 }
 .water-glass-btn:hover { transform: scale(1.03); }
 .water-glass-btn:active { transform: scale(0.97); }
+.water-level-group {
+  transition: transform 0.36s var(--ease-out);
+  will-change: transform;
+}
 .water-wave {
-  animation: gentleWave 3.6s ease-in-out infinite;
-  transform-origin: center;
+  animation: gentleWave 3.8s ease-in-out infinite;
 }
 @keyframes gentleWave {
-  0%, 100% { transform: translateX(0); }
-  50% { transform: translateX(-6px); }
+  0%, 100% { transform: translateX(0px); }
+  50% { transform: translateX(-14px); }
 }
 
 .droplet-strip {
@@ -2437,7 +2442,7 @@ html[data-theme="obsidian"] .empty-state {
 }
 
 /* ---------- Jack-inspired Subtle Kinetic Ribbon & Stagger ---------- */
-.stagger-item {
+.page-enter .stagger-item {
   animation: staggerUp 0.28s var(--ease-out) both;
   animation-delay: calc(var(--i, 0) * 14ms);
 }
@@ -4149,9 +4154,15 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     return !!(typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined');
   }
 
+  function isStaticOnlyHost() {
+    const h = location.hostname || '';
+    return h.endsWith('.github.io') || h.endsWith('.netlify.app') || h.endsWith('.pages.dev') || h.endsWith('.vercel.app');
+  }
+
   function getEffectiveServerUrl(cfg = loadConfig()) {
     const custom = (cfg.serverUrl || '').trim().replace(/\/+$/, '');
     if (custom) return custom;
+    if (isStaticOnlyHost()) return '';
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       return location.origin;
     }
@@ -4234,7 +4245,12 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     const base = getEffectiveServerUrl({ serverUrl: customUrl });
     if (!base) {
       setStatus({ serverOk: false });
-      return { ok: false, error: 'Opened as a local file. Start server.py or enter a Sync Server URL (HTTPS) to sync across devices.' };
+      return {
+        ok: false,
+        error: isStaticOnlyHost()
+          ? 'This link uses static hosting. To sync between phone and laptop, enter your hosted Sync Server URL (e.g. server.py on Render/Railway) in Settings.'
+          : 'Opened as a local file. Start server.py or enter a Sync Server URL (HTTPS) to sync across devices.',
+      };
     }
     try {
       const res = await fetch(`${base}/api/health`, { cache: 'no-store' });
@@ -5480,7 +5496,9 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     timer.running = true;
     timer.interval = setInterval(() => {
       timer.remainSec = Math.max(0, timer.remainSec - 1);
-      if (typeof timer.onTick === 'function') timer.onTick(timer);
+      if (typeof timer.onTick === 'function') {
+        try { timer.onTick(timer); } catch (_) { timer.onTick = null; }
+      }
       if (timer.remainSec <= 0) {
         stopTimer();
         const mins = Math.round(timer.totalSec / 60);
@@ -5730,19 +5748,22 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     requestAnimationFrame(frame);
   }
 
-  /* ---------- Interactive Illustrated Water Glass SVG (PDF Page 5) ---------- */
-  function waterGlassSvg(current, target) {
-    const pct = Math.max(0, Math.min(1, target > 0 ? current / target : 0));
-    const maxWaterH = 92;
-    const h = pct * maxWaterH;
-    const y = 112 - h;
+  /* ---------- Interactive Illustrated Water Glass SVG (Smooth Liquid Level, Unique IDs) ---------- */
+  function waterGlassSvg(current, target, idPrefix = 'wg') {
+    const safeTarget = Math.max(1, Number(target) || 8);
+    const safeCurrent = Math.max(0, Number(current) || 0);
+    const pct = Math.max(0, Math.min(1, safeCurrent / safeTarget));
+    const maxWaterH = 90;
+    const y = Math.round(112 - pct * maxWaterH);
+    const clipId = `${idPrefix}-clip`;
+    const gradId = `${idPrefix}-grad`;
     return `
       <svg viewBox="0 0 110 130" width="102" height="120" aria-hidden="true">
         <defs>
-          <clipPath id="wglass-clip">
+          <clipPath id="${clipId}">
             <polygon points="22,22 88,22 79,114 31,114"/>
           </clipPath>
-          <linearGradient id="water-grad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#9ad5ff"/>
             <stop offset="100%" stop-color="#4e9ce8"/>
           </linearGradient>
@@ -5767,12 +5788,14 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
         </g>
         <!-- Glass body interior -->
         <polygon points="22,22 88,22 79,114 31,114" fill="rgba(255,255,255,0.42)"/>
-        <!-- Water liquid -->
-        <g clip-path="url(#wglass-clip)">
-          <path class="water-wave" d="M 10 ${y} Q 34 ${y - 6}, 58 ${y} T 110 ${y} L 110 122 L 10 122 Z" fill="url(#water-grad)" opacity="0.88"/>
-          <ellipse cx="55" cy="${y + 1}" rx="34" ry="4" fill="#c7e8ff" opacity="0.7"/>
-          ${pct > 0.1 ? `<circle cx="44" cy="${Math.min(108, y + 18)}" r="2.2" fill="#fff" opacity="0.65"/>` : ''}
-          ${pct > 0.35 ? `<circle cx="64" cy="${Math.min(108, y + 32)}" r="1.8" fill="#fff" opacity="0.55"/>` : ''}
+        <!-- Water liquid (smooth vertical rise via CSS transform, wide wave with zero edge gap) -->
+        <g clip-path="url(#${clipId})">
+          <g class="water-level-group" data-water-level style="transform:translateY(${y}px)">
+            <path class="water-wave" d="M -24 0 Q 16 -5, 56 0 T 136 0 L 136 128 L -24 128 Z" fill="url(#${gradId})" opacity="0.9"/>
+            <ellipse cx="55" cy="1" rx="38" ry="3.5" fill="#c7e8ff" opacity="0.65"/>
+            <circle cx="44" cy="18" r="2.2" fill="#fff" opacity="${pct > 0.1 ? 0.65 : 0}"/>
+            <circle cx="64" cy="34" r="1.8" fill="#fff" opacity="${pct > 0.35 ? 0.55 : 0}"/>
+          </g>
         </g>
         <!-- Glass specular shine & rim -->
         <polygon points="22,22 88,22 79,114 31,114" fill="none" stroke="rgba(255,255,255,0.9)" stroke-width="2.6" stroke-linejoin="round"/>
@@ -5805,7 +5828,9 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
 
   /* ---------- Interactive Glass Savings Jar SVG ---------- */
   function savingsJarSvg(saved, target) {
-    const pct = target > 0 ? Math.max(0, Math.min(1, saved / target)) : 0;
+    const safeTarget = Math.max(0, Number(target) || 0);
+    const safeSaved = Math.max(0, Number(saved) || 0);
+    const pct = safeTarget > 0 ? Math.max(0, Math.min(1, safeSaved / safeTarget)) : 0;
     const numCoins = Math.round(pct * 22);
     const coinPositions = [];
     for (let i = 0; i < numCoins; i++) {
@@ -6617,10 +6642,10 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
             </div>
             <div class="water-widget">
               <button type="button" class="water-glass-btn" id="today-water-add" aria-label="Log 1 glass of water">
-                ${waterGlassSvg(waterCount, waterTarget)}
+                ${waterGlassSvg(waterCount, waterTarget, 'tdwg')}
               </button>
               <div class="stack-sm" style="flex:1">
-                <div class="big-num">${waterCount}</div>
+                <div class="big-num" id="today-water-num">${waterCount}</div>
                 <div class="text-sm text-muted">of ${waterTarget} ${esc(state.preferences.waterUnit || 'glasses')}</div>
                 <div class="flex-row">
                   <button type="button" class="btn btn-primary btn-sm" id="today-water-plus">${iconSvg('plus')}1</button>
@@ -6720,14 +6745,14 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
           <button type="button" class="spatial-marker-pill glass-pill" data-nav="goals">
             <span class="m-dot"></span>Evolution Peak · ${overallGoalPct}%
           </button>
-          <button type="button" class="spatial-marker-pill glass-pill" data-nav="health">
-            <span class="m-dot" style="background:#5fa8e8"></span>Hydration · ${waterCount}/${waterTarget}
-          </button>
           ${nextEvent ? `
           <button type="button" class="spatial-marker-pill glass-pill" data-nav="events">
             <span class="m-dot" style="background:#e89a78"></span>Next · ${esc(nextEvent.title)}
           </button>` : ''}
-          <button type="button" class="spatial-marker-pill glass-pill" id="toggle-customize-today" style="margin-left:auto">
+          <button type="button" class="spatial-marker-pill glass-pill" data-nav="health" id="hero-hydration-pill" style="margin-left:auto">
+            <span class="m-dot" style="background:#5fa8e8"></span>Hydration · ${waterCount}/${waterTarget}
+          </button>
+          <button type="button" class="spatial-marker-pill glass-pill" id="toggle-customize-today">
             ${iconSvg(customizeLayout ? 'check' : 'edit')}${customizeLayout ? 'Done customizing' : 'Customize layout'}
           </button>
         </div>
@@ -6870,10 +6895,18 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
       });
     }
 
-    // Inline click-to-edit ("Type over the text")
+    // Inline click-to-edit ("Type over the text") — plain-text paste + safe drag pause
     const bindInline = (el, onSave) => {
+      const parentCard = el.closest('[draggable]');
+      el.addEventListener('focus', () => { if (parentCard) parentCard.setAttribute('draggable', 'false'); });
+      el.addEventListener('paste', (e) => {
+        e.preventDefault();
+        const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+        document.execCommand('insertText', false, text);
+      });
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
       el.addEventListener('blur', () => {
+        if (parentCard) parentCard.setAttribute('draggable', 'true');
         const val = el.textContent.trim();
         onSave(val);
       });
@@ -6908,7 +6941,11 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     const lHost = container.querySelector('#lantern-svg-host');
     const lToggle = container.querySelector('#lantern-toggle');
     const updateLanternDom = (tm) => {
-      if (lClock) lClock.textContent = global.EV_FUN.formatMMSS(tm.remainSec);
+      if (!lClock || !document.body.contains(lClock)) {
+        global.EV_FUN.getTimer().onTick = null;
+        return;
+      }
+      lClock.textContent = global.EV_FUN.formatMMSS(tm.remainSec);
       const prog = tm.totalSec > 0 ? 1 - tm.remainSec / tm.totalSec : 0;
       if (lHost) lHost.innerHTML = global.EV_FUN.focusLanternSvg(prog, tm.running);
       if (lToggle) lToggle.textContent = tm.running ? 'Pause' : 'Start focus';
@@ -7129,11 +7166,26 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
       });
     }
 
-    // Water quick controls
+    // Surgical in-place water updates — ZERO full-page re-render or backdrop flicker!
+    const syncTodayWaterDom = () => {
+      const target = Math.max(1, Number(state.preferences.waterTarget) || 8);
+      const cur = Math.max(0, Number(state.health.water[todayKey] || 0));
+      const pct = Math.max(0, Math.min(1, cur / target));
+      const y = Math.round(112 - pct * 90);
+      const numEl = container.querySelector('#today-water-num');
+      if (numEl) numEl.textContent = String(cur);
+      const levelG = container.querySelector('#today-water-add [data-water-level]');
+      if (levelG) levelG.style.transform = `translateY(${y}px)`;
+      const undoB = container.querySelector('#today-water-minus');
+      if (undoB) undoB.disabled = cur <= 0;
+      const heroPill = container.querySelector('#hero-hydration-pill');
+      if (heroPill) heroPill.innerHTML = `<span class="m-dot" style="background:#5fa8e8"></span>Hydration · ${cur}/${target}`;
+    };
     const addWater = () => {
       state.health.water[todayKey] = Number(state.health.water[todayKey] || 0) + 1;
       global.EV_AUDIO.water(state.preferences.soundEnabled);
-      app.commit();
+      syncTodayWaterDom();
+      app.saveSilent();
     };
     const wBtn = container.querySelector('#today-water-add');
     const wPlus = container.querySelector('#today-water-plus');
@@ -7142,9 +7194,9 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     if (wPlus) wPlus.addEventListener('click', addWater);
     if (wMinus) {
       wMinus.addEventListener('click', () => {
-        const next = Math.max(0, Number(state.health.water[todayKey] || 0) - 1);
-        state.health.water[todayKey] = next;
-        app.commit();
+        state.health.water[todayKey] = Math.max(0, Number(state.health.water[todayKey] || 0) - 1);
+        syncTodayWaterDom();
+        app.saveSilent();
       });
     }
 
@@ -9050,9 +9102,9 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
           <div class="card-handle" aria-hidden="true"></div>
           <div class="card-head"><h2 class="panel-title">Water</h2><span class="panel-sub">tap the glass</span></div>
           <div class="water-widget">
-            <button type="button" class="water-glass-btn" id="hl-water-glass" aria-label="Add 1 ${esc(prefs.waterUnit || 'glass')} of water">${waterGlassSvg(waterCount, waterTarget)}</button>
+            <button type="button" class="water-glass-btn" id="hl-water-glass" aria-label="Add 1 ${esc(prefs.waterUnit || 'glass')} of water">${waterGlassSvg(waterCount, waterTarget, 'hlwg')}</button>
             <div class="stack-sm" style="flex:1">
-              <div class="big-num">${waterCount}</div>
+              <div class="big-num" id="hl-water-num">${waterCount}</div>
               <div class="text-sm text-muted">of ${waterTarget} ${esc(prefs.waterUnit || 'glasses')}</div>
               <div class="flex-row">
                 <button type="button" class="btn btn-primary btn-sm" id="hl-water-add">${iconSvg('plus')}1</button>
@@ -9060,7 +9112,7 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
               </div>
             </div>
           </div>
-          <div class="droplet-strip" aria-label="Daily hydration dots">
+          <div class="droplet-strip" id="hl-droplet-strip" aria-label="Daily hydration dots">
             ${Array.from({ length: Math.min(16, waterTarget) }, (_, i) => `<span class="droplet-dot ${i < waterCount ? 'on' : ''}"></span>`).join('')}
           </div>
         </section>`,
@@ -9069,8 +9121,8 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
           <div class="card-handle" aria-hidden="true"></div>
           <div class="card-head"><h2 class="panel-title">Sleep</h2><span class="panel-sub">adjust the dial</span></div>
           <div class="sleep-gauge-wrap">
-            ${sleepGaugeSvg(sleepHours, sleepGoal)}
-            <div class="flex-row" style="justify-content:center"><span class="big-num" style="font-size:1.75rem">${sleepHours}</span><span class="text-sm text-muted">hours · goal ${sleepGoal}</span></div>
+            <div id="hl-sleep-gauge-host">${sleepGaugeSvg(sleepHours, sleepGoal)}</div>
+            <div class="flex-row" style="justify-content:center"><span class="big-num" id="hl-sleep-num" style="font-size:1.75rem">${sleepHours}</span><span class="text-sm text-muted">hours · goal ${sleepGoal}</span></div>
             <input type="range" class="sleep-slider" id="hl-sleep-range" min="0" max="12" step="0.5" value="${sleepHours}" aria-label="Hours slept today" />
           </div>
         </section>`,
@@ -9083,7 +9135,7 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
               const sPct = clamp(Math.round(((Number(state.health.sleep[d] || 0)) / 12) * 100), 0, 100);
               const wPct = clamp(Math.round(((Number(state.health.water[d] || 0)) / waterTarget) * 100), 0, 100);
               const dayLbl = formatShortDate(d).split(' ')[0];
-              return `<div class="capsule-col" title="${esc(formatShortDate(d))}: ${state.health.sleep[d] || 0}h sleep, ${state.health.water[d] || 0} water"><div class="capsule-pair"><div class="capsule-tube"><div class="capsule-fill-sleep" style="height:${sPct}%"></div></div><div class="capsule-tube"><div class="capsule-fill-water" style="height:${wPct}%"></div></div></div><span class="capsule-label">${esc(dayLbl)}</span></div>`;
+              return `<div class="capsule-col" title="${esc(formatShortDate(d))}: ${state.health.sleep[d] || 0}h sleep, ${state.health.water[d] || 0} water"><div class="capsule-pair"><div class="capsule-tube"><div class="capsule-fill-sleep" data-cap-sleep="${d}" style="height:${sPct}%"></div></div><div class="capsule-tube"><div class="capsule-fill-water" data-cap-water="${d}" style="height:${wPct}%"></div></div></div><span class="capsule-label">${esc(dayLbl)}</span></div>`;
             }).join('')}
           </div>
           <div class="flex-row mt-2" style="justify-content:center;font-size:0.74rem;color:var(--ink-muted)">
@@ -9097,8 +9149,8 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
           <div class="card-head"><h2 class="panel-title">Steps</h2><span class="panel-sub">goal ${stepsGoal.toLocaleString('en-IN')}</span></div>
           <div class="flex-row" style="justify-content:space-between;flex-wrap:nowrap">
             <div style="position:relative;width:112px;height:112px;display:grid;place-items:center;flex-shrink:0">
-              <svg viewBox="0 0 112 112" width="112" height="112" style="transform:rotate(-90deg)"><circle cx="56" cy="56" r="${rSteps}" fill="none" stroke="var(--ring-track)" stroke-width="11"/><circle cx="56" cy="56" r="${rSteps}" fill="none" stroke="var(--accent)" stroke-width="11" stroke-linecap="round" stroke-dasharray="${cSteps.toFixed(1)}" stroke-dashoffset="${oSteps.toFixed(1)}"/></svg>
-              <div style="position:absolute;text-align:center"><div class="doto-num" style="font-size:1.1rem">${stepsCount.toLocaleString('en-IN')}</div><div class="text-xs text-muted">${stepsPct}%</div></div>
+              <svg viewBox="0 0 112 112" width="112" height="112" style="transform:rotate(-90deg)"><circle cx="56" cy="56" r="${rSteps}" fill="none" stroke="var(--ring-track)" stroke-width="11"/><circle id="hl-steps-ring" cx="56" cy="56" r="${rSteps}" fill="none" stroke="var(--accent)" stroke-width="11" stroke-linecap="round" stroke-dasharray="${cSteps.toFixed(1)}" stroke-dashoffset="${oSteps.toFixed(1)}" style="transition:stroke-dashoffset 0.35s var(--ease-out)"/></svg>
+              <div style="position:absolute;text-align:center"><div class="doto-num" id="hl-steps-num" style="font-size:1.1rem">${stepsCount.toLocaleString('en-IN')}</div><div class="text-xs text-muted" id="hl-steps-pct">${stepsPct}%</div></div>
             </div>
             <div class="stack-sm" style="flex:1">
               <button type="button" class="btn btn-soft btn-sm" id="hl-steps-1k">+1,000</button>
@@ -9106,7 +9158,7 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
               <button type="button" class="btn btn-ghost btn-sm" id="hl-steps-reset">Reset</button>
             </div>
           </div>
-          <div class="progress-track mt-3"><div class="progress-fill" style="width:${stepsPct}%"></div></div>
+          <div class="progress-track mt-3"><div class="progress-fill" id="hl-steps-bar" style="width:${stepsPct}%"></div></div>
         </section>`,
       reading: (() => {
         state.reading = state.reading || { pagesByDate: {}, dailyGoal: 10, books: [] };
@@ -9121,9 +9173,9 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
             <span class="panel-sub">${books.length} book(s) finished</span>
           </div>
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-            <div style="flex-shrink:0">${global.EV_FUN.bookStackSvg(pToday, rd.dailyGoal || 10, books)}</div>
+            <div id="rd-stack-host" style="flex-shrink:0">${global.EV_FUN.bookStackSvg(pToday, rd.dailyGoal || 10, books)}</div>
             <div class="stack-sm" style="flex:1;min-width:160px">
-              <div class="big-num" style="font-size:1.8rem">${pToday}<span class="text-sm text-muted" style="font-family:var(--font-sans)"> / ${rd.dailyGoal || 10} pages</span></div>
+              <div class="big-num" style="font-size:1.8rem"><span id="rd-pages-num">${pToday}</span><span class="text-sm text-muted" style="font-family:var(--font-sans)"> / ${rd.dailyGoal || 10} pages</span></div>
               <div class="flex-row">
                 <button type="button" class="btn btn-primary btn-sm" id="rd-add-10">+10 pages</button>
                 <button type="button" class="btn btn-soft btn-sm" id="rd-undo-10" ${pToday <= 0 ? 'disabled' : ''}>Undo</button>
@@ -9271,43 +9323,89 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
 
     const bind = (sel, evt, fn) => { const el = container.querySelector(sel); if (el) el.addEventListener(evt, fn); };
 
-    // Water
+    // Surgical in-place Water updates — silky rising liquid, ZERO flicker!
+    const syncHealthWater = () => {
+      const cur = Math.max(0, Number(state.health.water[todayKey] || 0));
+      const pct = Math.max(0, Math.min(1, cur / Math.max(1, waterTarget)));
+      const y = Math.round(112 - pct * 90);
+      const numEl = container.querySelector('#hl-water-num');
+      if (numEl) numEl.textContent = String(cur);
+      const levelG = container.querySelector('#hl-water-glass [data-water-level]');
+      if (levelG) levelG.style.transform = `translateY(${y}px)`;
+      const undoEl = container.querySelector('#hl-water-undo');
+      if (undoEl) undoEl.disabled = cur <= 0;
+      container.querySelectorAll('#hl-droplet-strip .droplet-dot').forEach((d, i) => d.classList.toggle('on', i < cur));
+      const capW = container.querySelector(`[data-cap-water="${todayKey}"]`);
+      if (capW) capW.style.height = `${Math.round(pct * 100)}%`;
+    };
     const incWater = () => {
       state.health.water[todayKey] = Number(state.health.water[todayKey] || 0) + 1;
       global.EV_AUDIO.water(prefs.soundEnabled);
-      app.commit();
+      syncHealthWater();
+      app.saveSilent();
     };
     bind('#hl-water-glass', 'click', incWater);
     bind('#hl-water-add', 'click', incWater);
     bind('#hl-water-undo', 'click', () => {
       state.health.water[todayKey] = Math.max(0, Number(state.health.water[todayKey] || 0) - 1);
-      app.commit();
+      syncHealthWater();
+      app.saveSilent();
     });
 
-    // Sleep slider
+    // Surgical in-place Sleep slider — NEVER destroys input mid-drag!
     const sRange = container.querySelector('#hl-sleep-range');
     if (sRange) sRange.addEventListener('input', () => {
-      state.health.sleep[todayKey] = Number(sRange.value);
+      const val = Number(sRange.value);
+      state.health.sleep[todayKey] = val;
+      const gHost = container.querySelector('#hl-sleep-gauge-host');
+      if (gHost) gHost.innerHTML = sleepGaugeSvg(val, sleepGoal);
+      const sNum = container.querySelector('#hl-sleep-num');
+      if (sNum) sNum.textContent = String(val);
+      const capS = container.querySelector(`[data-cap-sleep="${todayKey}"]`);
+      if (capS) capS.style.height = `${clamp(Math.round((val / 12) * 100), 0, 100)}%`;
       app.saveSilent();
-      app.rerender();
     });
 
-    // Steps
-    bind('#hl-steps-1k', 'click', () => { state.health.steps[todayKey] = Number(state.health.steps[todayKey] || 0) + 1000; app.commit(); });
-    bind('#hl-steps-500', 'click', () => { state.health.steps[todayKey] = Number(state.health.steps[todayKey] || 0) + 500; app.commit(); });
-    bind('#hl-steps-reset', 'click', () => { state.health.steps[todayKey] = 0; app.commit('Steps reset for today'); });
+    // Surgical in-place Steps updates
+    const syncStepsDom = () => {
+      const cur = Math.max(0, Number(state.health.steps[todayKey] || 0));
+      const pct = clamp(Math.round((cur / Math.max(1, stepsGoal)) * 100), 0, 100);
+      const ring = container.querySelector('#hl-steps-ring');
+      if (ring) ring.setAttribute('stroke-dashoffset', (cSteps - (pct / 100) * cSteps).toFixed(1));
+      const nEl = container.querySelector('#hl-steps-num');
+      if (nEl) nEl.textContent = cur.toLocaleString('en-IN');
+      const pEl = container.querySelector('#hl-steps-pct');
+      if (pEl) pEl.textContent = `${pct}%`;
+      const bar = container.querySelector('#hl-steps-bar');
+      if (bar) bar.style.width = `${pct}%`;
+    };
+    bind('#hl-steps-1k', 'click', () => { state.health.steps[todayKey] = Number(state.health.steps[todayKey] || 0) + 1000; syncStepsDom(); app.saveSilent(); });
+    bind('#hl-steps-500', 'click', () => { state.health.steps[todayKey] = Number(state.health.steps[todayKey] || 0) + 500; syncStepsDom(); app.saveSilent(); });
+    bind('#hl-steps-reset', 'click', () => { state.health.steps[todayKey] = 0; syncStepsDom(); app.saveSilent(); toast('Steps reset for today', 'info', 1800); });
 
-    // Reading Book Stack
+    // Surgical in-place Reading Book Stack updates
+    const syncReadingDom = () => {
+      const rd = state.reading || { pagesByDate: {}, dailyGoal: 10, books: [] };
+      const p = Math.max(0, Number(rd.pagesByDate[todayKey] || 0));
+      const host = container.querySelector('#rd-stack-host');
+      if (host) host.innerHTML = global.EV_FUN.bookStackSvg(p, rd.dailyGoal || 10, rd.books || []);
+      const num = container.querySelector('#rd-pages-num');
+      if (num) num.textContent = String(p);
+      const u = container.querySelector('#rd-undo-10');
+      if (u) u.disabled = p <= 0;
+    };
     bind('#rd-add-10', 'click', () => {
       state.reading = state.reading || { pagesByDate: {}, dailyGoal: 10, books: [] };
       state.reading.pagesByDate[todayKey] = Number(state.reading.pagesByDate[todayKey] || 0) + 10;
       global.EV_AUDIO.tick(prefs.soundEnabled);
-      app.commit('+10 pages logged!', 'success');
+      syncReadingDom();
+      app.saveSilent();
     });
     bind('#rd-undo-10', 'click', () => {
       state.reading = state.reading || { pagesByDate: {}, dailyGoal: 10, books: [] };
       state.reading.pagesByDate[todayKey] = Math.max(0, Number(state.reading.pagesByDate[todayKey] || 0) - 10);
-      app.commit();
+      syncReadingDom();
+      app.saveSilent();
     });
     bind('#rd-book-form', 'submit', (e) => {
       e.preventDefault();
@@ -11121,6 +11219,8 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
   let state = null;
   let lastKnownDateKey = null;
   let climberAvatarCache = '';
+  let lastBackdropSig = '';
+  let lastNavigatedPage = null;
 
   const app = {
     get state() { return state; },
@@ -11130,7 +11230,7 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
       return getSceneForHour(now.hour);
     },
     getClimberAvatarUrl() { return climberAvatarCache; },
-    setClimberAvatarCache(url) { climberAvatarCache = url || ''; renderBackdrop(); },
+    setClimberAvatarCache(url) { climberAvatarCache = url || ''; renderBackdrop(true); },
     getTotalPoints() {
       return Object.values(state.pointsLedger || {}).reduce((s, v) => s + (Number(v) || 0), 0);
     },
@@ -11219,15 +11319,16 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     },
     navigate(pageId) {
       if (!global.EV_PAGES[pageId]) pageId = 'today';
+      const changed = currentPage !== pageId;
       currentPage = pageId;
       closeMobileDrawer();
       renderBackdrop();
-      renderCurrentPage();
+      renderCurrentPage(changed);
       updateActiveNav();
-      window.scrollTo({ top: 0, behavior: state.preferences.reducedMotion ? 'auto' : 'smooth' });
+      if (changed) window.scrollTo({ top: 0, behavior: state.preferences.reducedMotion ? 'auto' : 'smooth' });
     },
     rerender() {
-      renderCurrentPage();
+      renderCurrentPage(false);
       updateActiveNav();
     },
     openEventDetailById(id) {
@@ -11235,11 +11336,18 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     },
   };
 
-  function renderBackdrop() {
+  function renderBackdrop(force = false) {
     const overall = calcOverallGoalProgress(state.goals || []);
-    global.EV_LANDSCAPE.renderBackground(app.getActiveScene(), state.preferences.theme, {
+    const scene = app.getActiveScene();
+    const theme = state.preferences.theme || 'alpine';
+    const showClimber = currentPage === 'today';
+    const avKey = state.climberAvatarKey || (climberAvatarCache ? 'cached' : '');
+    const sig = `${scene}|${theme}|${overall}|${showClimber}|${avKey}`;
+    if (!force && sig === lastBackdropSig) return;
+    lastBackdropSig = sig;
+    global.EV_LANDSCAPE.renderBackground(scene, theme, {
       progress: overall,
-      showClimber: currentPage === 'today',
+      showClimber,
       avatarUrl: climberAvatarCache,
     });
   }
@@ -11436,11 +11544,22 @@ html[data-theme="obsidian"] .tt-day-canvas { background: rgba(255, 255, 255, 0.0
     });
   }
 
-  function renderCurrentPage() {
+  function renderCurrentPage(animateEnter = false) {
     const main = document.getElementById('main-view');
     if (!main) return;
-    main.innerHTML = `<div class="page-view" id="page-container"></div>`;
-    const container = main.querySelector('#page-container');
+    let container = main.querySelector('#page-container');
+    if (!container) {
+      main.innerHTML = `<div class="page-view" id="page-container"></div>`;
+      container = main.querySelector('#page-container');
+    }
+    if (animateEnter || lastNavigatedPage !== currentPage) {
+      lastNavigatedPage = currentPage;
+      container.classList.remove('page-enter');
+      void container.offsetWidth; // trigger single clean page transition only on navigation
+      container.classList.add('page-enter');
+    } else {
+      container.classList.remove('page-enter');
+    }
     const page = global.EV_PAGES[currentPage] || global.EV_PAGES.today;
     page.render(container, app);
   }
